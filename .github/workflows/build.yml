@@ -191,6 +191,28 @@ jobs:
           echo "磁盘:"; df -hT
           echo "内存:"; free -h
 
+      - name: Prepare Rust target for RTL9617C
+        run: |
+          set -euo pipefail
+          RUSTUP_BIN=$(command -v rustup || true)
+          if [ -z "$RUSTUP_BIN" ] && [ -x "$HOME/.cargo/bin/rustup" ]; then
+            RUSTUP_BIN="$HOME/.cargo/bin/rustup"
+          fi
+          if [ -z "$RUSTUP_BIN" ]; then
+            echo "::warning::未找到 rustup，跳过 Rust target 安装（rtl9617c-pon-control 会失败）"
+            exit 0
+          fi
+          export PATH="$(dirname "$RUSTUP_BIN"):$PATH"
+          TARGET=aarch64-unknown-linux-musl
+          echo "安装 Rust target: $TARGET"
+          rustup target add "$TARGET"
+          SYSROOT=$(rustc --print sysroot)
+          if [ ! -d "$SYSROOT/lib/rustlib/$TARGET/lib" ]; then
+            echo "::error::Rust target $TARGET 的 std 未就绪（$SYSROOT）"
+            exit 1
+          fi
+          echo "Rust target 就绪: $TARGET ($SYSROOT)"
+
       - name: Clone upstream source
         run: |
           set -euo pipefail
