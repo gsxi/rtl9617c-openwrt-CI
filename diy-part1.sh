@@ -5,7 +5,7 @@
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何插件（默认，最安全）
-#   common —— passwall / smartdns / mosdns / taskplan / poweroffdevice
+#   common —— passwall / smartdns / mosdns / taskplan / poweroffdevice / nikki
 #   all    —— 下表全部插件
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
@@ -41,11 +41,12 @@ luci-app-watchdog|https://github.com/sirpdboy/luci-app-watchdog|main|luci-app-wa
 luci-app-taskplan|https://github.com/sirpdboy/luci-app-taskplan|main|luci-app-taskplan
 luci-app-easytier|https://github.com/EasyTier/luci-app-easytier|main|luci-app-easytier
 luci-theme-fluent|https://github.com/LazuliKao/luci-theme-fluent|main|luci-theme-fluent
+luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nikki
 "
 
 case "$MODE" in
   common)
-    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-poweroffdevice" ;;
+    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-poweroffdevice luci-app-nikki" ;;
   all)
     ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)
@@ -115,6 +116,26 @@ case " $ENABLED " in
       rm -rf "$PKG_DIR/watchdog"
       cp -r "$tmp/watchdog" "$PKG_DIR/"
       echo "✅ watchdog 后端 -> $PKG_DIR/watchdog"
+    fi
+    ;;
+esac
+
+# nikki 是 monorepo：luci-app-nikki 依赖 nikki，nikki 依赖 mihomo 虚拟包
+# 需把 nikki 核心与 mihomo-meta 一并拷进 package/custom（meta 版提供 mihomo）
+case " $ENABLED " in
+  *" luci-app-nikki "*)
+    tmp="$(mktemp -d)/nikki"
+    if clone https://github.com/nikkinikki-org/OpenWrt-nikki "$tmp" main; then
+      for p in nikki mihomo-meta; do
+        if [ -f "$tmp/$p/Makefile" ] && [ ! -d "$PKG_DIR/$p" ]; then
+          cp -r "$tmp/$p" "$PKG_DIR/$p"
+          echo "✅ $p -> $PKG_DIR/$p"
+        elif [ -d "$PKG_DIR/$p" ]; then
+          echo "跳过 $p：$PKG_DIR/$p 已存在"
+        fi
+      done
+    else
+      echo "::warning::nikki 依赖包拉取失败，luci-app-nikki 可能编译失败"
     fi
     ;;
 esac
