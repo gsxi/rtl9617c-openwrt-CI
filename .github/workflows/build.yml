@@ -56,7 +56,7 @@ on:
       fw_author:
         description: "固件版本后缀作者名"
         required: false
-        default: lu-1991
+        default: lu
         type: string
       scope:
         description: "构建范围（toolchain-only 仅预热缓存）"
