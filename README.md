@@ -46,7 +46,7 @@ scripts/defconfig.sh          # 唯一一次 defconfig，并校验目标/机型
 
 ## DIY 定制
 
-`diy-part1.sh` / `diy-part2.sh` 已按参考库适配，去掉了 AN758X / FTTR 专用逻辑：
+`diy-part1.sh` / `diy-part2.sh` ：
 
 - `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / poweroffdevice；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
 - **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释。
