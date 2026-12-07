@@ -44,6 +44,20 @@ on:
         required: false
         default: auto
         type: string
+      plugins:
+        description: "可选插件（拉到 package/custom；需在 config 里 =y 才会编译）"
+        required: false
+        default: none
+        type: choice
+        options:
+          - none
+          - common
+          - all
+      fw_author:
+        description: "固件版本后缀作者名"
+        required: false
+        default: lu-1991
+        type: string
       scope:
         description: "构建范围（toolchain-only 仅预热缓存）"
         required: true
@@ -238,11 +252,34 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Load configuration and defconfig
+      - name: Pull optional plugins (diy-part1.sh)
+        env:
+          DIY_PLUGINS: ${{ inputs.plugins || 'none' }}
+        run: |
+          cd "$CACHE_ROOT"
+          bash "$GITHUB_WORKSPACE/diy-part1.sh"
+
+      - name: Load configuration
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
           bash scripts/prepare-config.sh "$PROFILE"
+
+      - name: Apply defaults (diy-part2.sh)
+        env:
+          FW_AUTHOR: ${{ inputs.fw_author || 'lu-1991' }}
+          WIFI_5G_COUNTRY: CN
+          WIFI_5G_CHANNEL: auto
+          WIFI_5G_HTMODE: HE160
+          WIFI_5G_FALLBACK: HE80
+        run: |
+          cd "$CACHE_ROOT"
+          bash "$GITHUB_WORKSPACE/diy-part2.sh"
+
+      - name: Validate configuration
+        run: |
+          cd "$CACHE_ROOT"
+          bash "$GITHUB_WORKSPACE/scripts/defconfig.sh" "$PWD"
 
       - name: Download toolchain sources
         if: >-

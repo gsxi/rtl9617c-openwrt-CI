@@ -28,4 +28,12 @@ if [ -d "$ROOT/patches" ]; then
   done < <(find "$ROOT/patches" -type f ! -name 'README.md' -print0)
 fi
 
-bash "$ROOT/scripts/defconfig.sh" "$SRC"
+# Copy optional files/ overlay from this repo (if present)
+if [ -d "$ROOT/files" ]; then
+  mkdir -p "$SRC/files"
+  cp -r "$ROOT/files/." "$SRC/files/"
+  echo "已复制 files/ 覆盖层"
+fi
+
+# NOTE: defconfig is NOT run here. diy-part2.sh runs after this step,
+# then scripts/defconfig.sh expands .config exactly once.
