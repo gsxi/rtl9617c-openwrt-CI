@@ -1,0 +1,13 @@
+# Common build options for all RTL9617C devices.
+# Device-specific profile is appended from configs/devices/<profile>.seed.
+
+CONFIG_TARGET_rtl9617c=y
+CONFIG_TARGET_rtl9617c_generic=y
+
+# Build options
+CONFIG_BUILD_PATENTED=y
+CONFIG_CCACHE=y
+CONFIG_IPV6=y
+
+# LuCI web UI (device DEVICE_PACKAGES add the rtl9617c apps and themes)
+CONFIG_PACKAGE_luci=y
