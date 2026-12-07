@@ -129,8 +129,8 @@ jobs:
             *) SRC="openwrt" ;;
           esac
           MATRIX=$(echo "$ALL" | jq -c --arg s "$SRC" --arg d "$SELECTED" \
-            '[.[] | select(($s == "immortalwrt" or .src != "immortalwrt") and ($d == "all" or .key == $d))]')
-          if [ "$MATRIX" = "[]" ]; then
+            '{include: [.[] | select(($s == "immortalwrt" or .src != "immortalwrt") and ($d == "all" or .key == $d))]}')
+          if [ "$(echo "$MATRIX" | jq -r '.include | length')" -eq 0 ]; then
             echo "::error::机型 $SELECTED 不适用于源码 $SOURCE"
             exit 1
           fi
@@ -164,6 +164,7 @@ jobs:
           echo "REPO_URL=${REPO_URL}" >> "$GITHUB_ENV"
           echo "UPSTREAM_REF=${REF}" >> "$GITHUB_ENV"
           echo "SOURCE_SLUG=${SOURCE_SLUG}" >> "$GITHUB_ENV"
+          echo "BUILD_SCOPE=${{ inputs.scope || 'firmware' }}" >> "$GITHUB_ENV"
           echo "源码: ${SOURCE} (${REPO_URL}) @ ${REF}"
 
       - name: Free disk, swap and dependencies
@@ -215,6 +216,7 @@ jobs:
           echo "dl-key=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-$(date +%Y%W)" >> "$GITHUB_OUTPUT"
           echo "dl-restore=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
           echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
+          echo "commit=${COMMIT}" >> "$GITHUB_OUTPUT"
           echo "缓存键: ${KEY}"
 
       - name: Restore build cache
