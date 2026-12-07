@@ -6,8 +6,8 @@ name: Build RTL9617C Firmware
 env:
   BUILD_ROOT: /workdir
   CACHE_ROOT: /workdir/openwrt
-  UPSTREAM_URL: https://github.com/lyq1996/rtl9617c-openwrt.git
-  UPSTREAM_REF: ${{ inputs.upstream_ref || 'refactor' }}
+  SOURCE: ${{ inputs.source || 'lyq1996/rtl9617c-openwrt' }}
+  UPSTREAM_REF_INPUT: ${{ inputs.upstream_ref || '' }}
   TZ: Asia/Shanghai
   IGNORE_CACHE: ${{ inputs.ignore_cache || 'false' }}
   UPLOAD_RELEASE: ${{ inputs.upload_release || 'true' }}
@@ -16,22 +16,33 @@ env:
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: "上游源码"
+        required: true
+        default: lyq1996/rtl9617c-openwrt
+        type: choice
+        options:
+          - lyq1996/rtl9617c-openwrt
+          - crysister/rtl9617c-immortalwrt
       device:
-        description: "机型（all=全部）"
+        description: "机型（all=全部；ASIC/4GE 仅 ImmortalWrt 源码）"
         required: true
         default: all
         type: choice
         options:
           - all
           - tyfza1
+          - tyfza1-4ge
+          - tyfza1-2p5g-asic
+          - tyfza1-4ge-asic
           - pt1500-h10
           - pt1500-h01
           - pt1570-h10-cu
           - pt1570-r10
       upstream_ref:
-        description: "上游分支/标签"
+        description: "上游分支/标签（auto=按源码自动选择）"
         required: false
-        default: refactor
+        default: auto
         type: string
       scope:
         description: "构建范围（toolchain-only 仅预热缓存）"
@@ -86,20 +97,30 @@ jobs:
         id: set
         env:
           SELECTED: ${{ inputs.device || 'all' }}
+          SOURCE: ${{ inputs.source || 'lyq1996/rtl9617c-openwrt' }}
         run: |
           set -euo pipefail
           ALL='[
-            {"key":"tyfza1","profile":"tianyi_tyfza1_2p5g","name":"TYFZA1-2.5G"},
-            {"key":"pt1500-h10","profile":"youhua_pt1500_h10_2p5g","name":"PT1500-H10-2.5G"},
-            {"key":"pt1500-h01","profile":"youhua_pt1500_h01_2p5g","name":"PT1500-H01-2.5G"},
-            {"key":"pt1570-h10-cu","profile":"youhua_pt1570_h10_cu_2p5g","name":"PT1570-H10-CU-2.5G"},
-            {"key":"pt1570-r10","profile":"youhua_pt1570_r10_4ge","name":"PT1570-R10-4GE"}
+            {"key":"tyfza1","profile":"tianyi_tyfza1_2p5g","name":"TYFZA1-2.5G","src":"both"},
+            {"key":"pt1500-h10","profile":"youhua_pt1500_h10_2p5g","name":"PT1500-H10-2.5G","src":"both"},
+            {"key":"pt1500-h01","profile":"youhua_pt1500_h01_2p5g","name":"PT1500-H01-2.5G","src":"both"},
+            {"key":"pt1570-h10-cu","profile":"youhua_pt1570_h10_cu_2p5g","name":"PT1570-H10-CU-2.5G","src":"both"},
+            {"key":"pt1570-r10","profile":"youhua_pt1570_r10_4ge","name":"PT1570-R10-4GE","src":"both"},
+            {"key":"tyfza1-4ge","profile":"tianyi_tyfza1_4ge","name":"TYFZA1-4GE","src":"immortalwrt"},
+            {"key":"tyfza1-2p5g-asic","profile":"tianyi_tyfza1_2p5g_asic","name":"TYFZA1-2.5G-ASIC","src":"immortalwrt"},
+            {"key":"tyfza1-4ge-asic","profile":"tianyi_tyfza1_4ge_asic","name":"TYFZA1-4GE-ASIC","src":"immortalwrt"}
           ]'
-          if [ "$SELECTED" = "all" ]; then
-            echo "matrix=$(echo "$ALL" | jq -c .)" >> "$GITHUB_OUTPUT"
-          else
-            echo "matrix=$(echo "$ALL" | jq -c --arg k "$SELECTED" '[.[] | select(.key == $k)]')" >> "$GITHUB_OUTPUT"
+          case "$SOURCE" in
+            crysister/*) SRC="immortalwrt" ;;
+            *) SRC="openwrt" ;;
+          esac
+          MATRIX=$(echo "$ALL" | jq -c --arg s "$SRC" --arg d "$SELECTED" \
+            '[.[] | select(($s == "immortalwrt" or .src != "immortalwrt") and ($d == "all" or .key == $d))]')
+          if [ "$MATRIX" = "[]" ]; then
+            echo "::error::机型 $SELECTED 不适用于源码 $SOURCE"
+            exit 1
           fi
+          echo "matrix=${MATRIX}" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.name }}
@@ -112,6 +133,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Resolve source and ref
+        run: |
+          set -euo pipefail
+          case "$SOURCE" in
+            crysister/*)
+              REPO_URL="https://github.com/crysister/rtl9617c-immortalwrt.git"
+              DEFAULT_REF="master"; SOURCE_SLUG="immortalwrt" ;;
+            *)
+              REPO_URL="https://github.com/lyq1996/rtl9617c-openwrt.git"
+              DEFAULT_REF="refactor"; SOURCE_SLUG="openwrt" ;;
+          esac
+          REF="${UPSTREAM_REF_INPUT}"
+          if [ -z "$REF" ] || [ "$REF" = "auto" ]; then REF="$DEFAULT_REF"; fi
+          echo "REPO_URL=${REPO_URL}" >> "$GITHUB_ENV"
+          echo "UPSTREAM_REF=${REF}" >> "$GITHUB_ENV"
+          echo "SOURCE_SLUG=${SOURCE_SLUG}" >> "$GITHUB_ENV"
+          echo "源码: ${SOURCE} (${REPO_URL}) @ ${REF}"
 
       - name: Free disk, swap and dependencies
         env:
@@ -143,7 +182,7 @@ jobs:
           sudo mkdir -p "$BUILD_ROOT"
           sudo chown "$USER":"$USER" "$BUILD_ROOT"
           cd "$BUILD_ROOT"
-          git clone "$UPSTREAM_URL" -b "$UPSTREAM_REF" --single-branch --depth=1 openwrt
+          git clone "$REPO_URL" -b "$UPSTREAM_REF" --single-branch --depth=1 openwrt
           ln -sfn "$BUILD_ROOT/openwrt" "$GITHUB_WORKSPACE/openwrt"
           cd openwrt
           mkdir -p .ccache staging_dir dl
@@ -156,11 +195,11 @@ jobs:
           cd "$CACHE_ROOT"
           SAFE_REF=$(printf '%s' "$UPSTREAM_REF" | tr -c 'A-Za-z0-9._-' '-')
           COMMIT=$(git rev-parse --short HEAD)
-          KEY="rtl9617c-${SAFE_REF}-${COMMIT}"
+          KEY="rtl9617c-${SOURCE_SLUG}-${SAFE_REF}-${COMMIT}"
           echo "key=${KEY}" >> "$GITHUB_OUTPUT"
-          echo "restore=rtl9617c-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
-          echo "dl-key=rtl9617c-dl-${SAFE_REF}-$(date +%Y%W)" >> "$GITHUB_OUTPUT"
-          echo "dl-restore=rtl9617c-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          echo "restore=rtl9617c-${SOURCE_SLUG}-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          echo "dl-key=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-$(date +%Y%W)" >> "$GITHUB_OUTPUT"
+          echo "dl-restore=rtl9617c-${SOURCE_SLUG}-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
           echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
           echo "缓存键: ${KEY}"
 
@@ -371,7 +410,7 @@ jobs:
         if: ${{ steps.organize.outputs.status == 'success' }}
         uses: actions/upload-artifact@v5
         with:
-          name: rtl9617c-${{ matrix.key }}${{ env.FILE_DATE }}
+          name: rtl9617c-${{ env.SOURCE_SLUG }}-${{ matrix.key }}${{ env.FILE_DATE }}
           path: ${{ env.FIRMWARE }}/
           if-no-files-found: error
 
@@ -381,7 +420,7 @@ jobs:
           ${{ env.UPLOAD_RELEASE == 'true' && env.BUILD_SCOPE == 'firmware' && steps.organize.outputs.status == 'success' }}
         run: |
           set -euo pipefail
-          TAG=$(printf '%s' "rtl9617c-${{ matrix.profile }}-${{ steps.cache-key.outputs.safe_ref }}" \
+          TAG=$(printf '%s' "rtl9617c-${SOURCE_SLUG}-${{ matrix.profile }}-${{ steps.cache-key.outputs.safe_ref }}" \
             | sed 's/[^a-zA-Z0-9._-]/-/g')
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
           {
@@ -391,7 +430,7 @@ jobs:
             echo "|------|------|"
             echo "| 机型 | \`${{ matrix.name }}\` |"
             echo "| Profile | \`${{ matrix.profile }}\` |"
-            echo "| 上游 | ${UPSTREAM_URL} |"
+            echo "| 上游 | ${REPO_URL} |"
             echo "| 分支 | \`${UPSTREAM_REF}\` |"
             echo "| 提交 | \`${{ steps.cache-key.outputs.commit }}\` |"
             echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (Asia/Shanghai) |"
