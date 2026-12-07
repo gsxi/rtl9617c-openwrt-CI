@@ -401,8 +401,10 @@ jobs:
             fi
           fi
 
-          if [ ! -d bin/targets/rtl9617c/generic ] || \
-             [ -z "$(ls -A bin/targets/rtl9617c/generic 2>/dev/null)" ]; then
+          # 必须真正产出 sysupgrade.itb 才算成功；仅有 buildinfo 文件是编译失败
+          FIRMWARE_DIR=bin/targets/rtl9617c/generic
+          ITB_COUNT=$(find "$FIRMWARE_DIR" -maxdepth 1 -name '*.itb' -type f 2>/dev/null | wc -l)
+          if [ "$ITB_COUNT" -lt 1 ]; then
             echo "::group::失败定位"
             grep -nE '(^|[[:space:]])(ERROR:|error:|\*\*\* .*Error [0-9]+)|unable to select|no such package|Image too big' \
               "$LOGDIR/build.log" | tail -40 || true
@@ -410,9 +412,10 @@ jobs:
             tail -40 "$LOGDIR/build.log" || true
             echo "::endgroup::"
             cp -f "$LOGDIR/build.log" "$LOGDIR/failure.log" || true
-            echo "::error::编译失败，详见 build-logs artifact"
+            echo "::error::编译失败：未找到 *.itb 固件产物（仅 buildinfo 不算成功），详见 build-logs artifact"
             exit 1
           fi
+          echo "固件产物: ${ITB_COUNT} 个 .itb"
 
           echo "status=success" >> "$GITHUB_OUTPUT"
           echo "FILE_DATE=_$(date '+%Y%m%d%H%M')" >> "$GITHUB_ENV"
