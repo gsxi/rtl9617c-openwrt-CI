@@ -1,10 +1,23 @@
 name: Build RTL9617C Firmware
 
+# 借鉴 Actions-OpenWrt-AN758X 的编译流程：先在 /workdir 拉取源码，
+# 缓存 host/tool 与 dl，工具链编完立即存缓存，失败聚合并保留日志，
+# 固件按机型滚动发布 Release。
+env:
+  BUILD_ROOT: /workdir
+  CACHE_ROOT: /workdir/openwrt
+  UPSTREAM_URL: https://github.com/lyq1996/rtl9617c-openwrt.git
+  UPSTREAM_REF: ${{ inputs.upstream_ref || 'refactor' }}
+  TZ: Asia/Shanghai
+  IGNORE_CACHE: ${{ inputs.ignore_cache || 'false' }}
+  UPLOAD_RELEASE: ${{ inputs.upload_release || 'true' }}
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 on:
   workflow_dispatch:
     inputs:
       device:
-        description: "Device to build"
+        description: "机型（all=全部）"
         required: true
         default: all
         type: choice
@@ -16,15 +29,34 @@ on:
           - pt1570-h10-cu
           - pt1570-r10
       upstream_ref:
-        description: "Upstream branch or tag"
+        description: "上游分支/标签"
         required: false
         default: refactor
         type: string
-      publish_release:
-        description: "Publish a GitHub Release with the firmware"
+      scope:
+        description: "构建范围（toolchain-only 仅预热缓存）"
+        required: true
+        default: firmware
+        type: choice
+        options:
+          - firmware
+          - toolchain-only
+      ignore_cache:
+        description: "忽略缓存强制重编"
         required: false
-        default: false
-        type: boolean
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      upload_release:
+        description: "固件发布到 Release"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
   schedule:
     - cron: "0 18 * * 0"
   push:
@@ -37,9 +69,10 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
-  group: rtl9617c-build-${{ github.ref }}
+  group: rtl9617c-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -71,68 +104,324 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
-    runs-on: ubuntu-latest
-    timeout-minutes: 330
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
-      - name: Checkout CI configs
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v5
 
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force || true
-          df -h .
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential bison flex gawk gettext git libelf-dev libssl-dev \
-            python3 python3-pip rsync unzip zlib1g-dev file wget \
-            libncurses-dev xz-utils ccache qemu-utils
-
-      - name: Build firmware
+      - name: Free disk, swap and dependencies
         env:
-          PROFILE: ${{ matrix.profile }}
-          UPSTREAM_REF: ${{ inputs.upstream_ref || 'refactor' }}
-        run: bash scripts/build.sh "$PROFILE" "$UPSTREAM_REF"
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/lib/jvm 2>/dev/null || true
+          sudo docker image prune --all --force 2>/dev/null || true
+          sudo -E apt-get -yqq purge firefox snapd 2>/dev/null || true
+          sudo swapoff -a 2>/dev/null || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile && sudo swapon /swapfile
+          sudo -E apt-get -yqq update
+          sudo -E apt-get -yqq install --no-install-recommends \
+            build-essential clang llvm dwarves libssl-dev libelf-dev bc flex bison \
+            gawk gettext git subversion python3 python3-distutils rsync unzip zip \
+            zstd dos2unix ccache qemu-utils file wget curl libncurses-dev xz-utils
+          sudo -E apt-get -yqq autoremove --purge
+          sudo -E apt-get -yqq clean
+          sudo -E timedatectl set-timezone "$TZ"
+          echo "磁盘:"; df -hT
+          echo "内存:"; free -h
 
-      - name: Collect and rename artifacts
-        env:
-          DEVICE: ${{ matrix.name }}
+      - name: Clone upstream source
         run: |
           set -euo pipefail
-          mkdir -p artifacts
-          STAMP="$(date -u +%Y%m%d)"
-          while IFS= read -r -d '' f; do
-            cp "$f" "artifacts/${DEVICE}_${STAMP}_$(basename "$f")"
-          done < <(find openwrt/bin/targets/rtl9617c/generic -maxdepth 1 -type f \
-                    \( -name '*sysupgrade.itb' -o -name '*recovery.itb' \) -print0)
-          ls -lh artifacts
-          test -n "$(ls -A artifacts)"
+          sudo mkdir -p "$BUILD_ROOT"
+          sudo chown "$USER":"$USER" "$BUILD_ROOT"
+          cd "$BUILD_ROOT"
+          git clone "$UPSTREAM_URL" -b "$UPSTREAM_REF" --single-branch --depth=1 openwrt
+          ln -sfn "$BUILD_ROOT/openwrt" "$GITHUB_WORKSPACE/openwrt"
+          cd openwrt
+          mkdir -p .ccache staging_dir dl
+          echo "上游提交: $(git rev-parse --short HEAD)"
 
-      - name: Upload artifact
+      - name: Compute cache keys
+        id: cache-key
+        run: |
+          set -euo pipefail
+          cd "$CACHE_ROOT"
+          SAFE_REF=$(printf '%s' "$UPSTREAM_REF" | tr -c 'A-Za-z0-9._-' '-')
+          COMMIT=$(git rev-parse --short HEAD)
+          KEY="rtl9617c-${SAFE_REF}-${COMMIT}"
+          echo "key=${KEY}" >> "$GITHUB_OUTPUT"
+          echo "restore=rtl9617c-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          echo "dl-key=rtl9617c-dl-${SAFE_REF}-$(date +%Y%W)" >> "$GITHUB_OUTPUT"
+          echo "dl-restore=rtl9617c-dl-${SAFE_REF}-" >> "$GITHUB_OUTPUT"
+          echo "safe_ref=${SAFE_REF}" >> "$GITHUB_OUTPUT"
+          echo "缓存键: ${KEY}"
+
+      - name: Restore build cache
+        id: cache-restore
+        if: ${{ env.IGNORE_CACHE != 'true' }}
+        uses: actions/cache/restore@v5
+        with:
+          key: ${{ steps.cache-key.outputs.key }}
+          restore-keys: ${{ steps.cache-key.outputs.restore }}
+          path: |
+            ${{ env.CACHE_ROOT }}/.ccache
+            ${{ env.CACHE_ROOT }}/staging_dir/host*
+            ${{ env.CACHE_ROOT }}/staging_dir/tool*
+
+      - name: Restore dl cache
+        id: dl-restore
+        if: ${{ env.IGNORE_CACHE != 'true' }}
+        uses: actions/cache/restore@v5
+        with:
+          key: ${{ steps.cache-key.outputs.dl-key }}
+          restore-keys: ${{ steps.cache-key.outputs.dl-restore }}
+          path: ${{ env.CACHE_ROOT }}/dl
+
+      - name: Prepare restored cache
+        if: ${{ steps.cache-restore.outputs.cache-matched-key != '' }}
+        run: |
+          cd "$CACHE_ROOT"
+          mkdir -p tmp
+          echo 1 > tmp/.build
+          echo "缓存来源: ${{ steps.cache-restore.outputs.cache-matched-key }}"
+
+      - name: Update & install feeds
+        run: |
+          cd "$CACHE_ROOT"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Load configuration and defconfig
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          bash scripts/prepare-config.sh "$PROFILE"
+
+      - name: Download toolchain sources
+        if: >-
+          ${{ env.IGNORE_CACHE == 'true' || steps.cache-restore.outputs.cache-matched-key == '' }}
+        run: |
+          cd "$CACHE_ROOT"
+          for i in 1 2 3; do
+            echo "===== tools/toolchain 下载 第 $i 次 ====="
+            make tools/download toolchain/download -j8 && break
+            sleep 5
+          done
+          find dl -size -1024c -type f -delete 2>/dev/null || true
+          for pat in 'musl-*.tar.*' 'gcc-*' 'binutils-*'; do
+            ls dl/$pat >/dev/null 2>&1 || { echo "::error::工具链源码缺失 $pat"; exit 1; }
+          done
+          echo "工具链源码校验通过"
+
+      - name: Build tools & toolchain
+        id: toolchain
+        if: >-
+          ${{ env.IGNORE_CACHE == 'true' || steps.cache-restore.outputs.cache-matched-key == '' }}
+        run: |
+          cd "$CACHE_ROOT"
+          make tools/install -j"$(nproc)" || make tools/install -j1 V=s
+          make toolchain/install -j"$(nproc)" || make toolchain/install -j1 V=s
+          mkdir -p tmp && echo 1 > tmp/.build
+
+      - name: Save build cache (right after toolchain)
+        if: >-
+          ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache-key.outputs.key }}-early
+          path: |
+            ${{ env.CACHE_ROOT }}/.ccache
+            ${{ env.CACHE_ROOT }}/staging_dir/host*
+            ${{ env.CACHE_ROOT }}/staging_dir/tool*
+
+      - name: Download packages
+        if: ${{ env.BUILD_SCOPE != 'toolchain-only' }}
+        run: |
+          cd "$CACHE_ROOT"
+          for i in 1 2 3; do
+            make download -j8 && break
+            sleep 5
+          done
+          find dl -size -1024c -type f -delete 2>/dev/null || true
+          echo "dl 文件数: $(ls -1 dl 2>/dev/null | wc -l)"
+
+      - name: Save dl cache
+        if: ${{ steps.dl-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          key: ${{ steps.cache-key.outputs.dl-key }}
+          path: ${{ env.CACHE_ROOT }}/dl
+
+      - name: Compile firmware
+        id: compile
+        if: ${{ env.BUILD_SCOPE != 'toolchain-only' }}
+        run: |
+          set -o pipefail
+          cd "$CACHE_ROOT"
+          JOBS=$(awk -v p="$(nproc)" '/^MemAvailable:/{m=int($2/2097152)+1} END{print m<p?m:p}' /proc/meminfo)
+          JOBS=$(( JOBS < 1 ? 1 : JOBS ))
+          echo "开始编译 (${JOBS} 线程)，机型: ${{ matrix.profile }}"
+
+          LOGDIR="$GITHUB_WORKSPACE/build-logs"
+          mkdir -p "$LOGDIR"; : > "$LOGDIR/build.log"
+          try_build() {
+            local tag="$1"; shift
+            echo "::group::make $* [$tag]"
+            make "$@" 2>&1 | tee -a "$LOGDIR/build.log"
+            local rc=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            return "$rc"
+          }
+
+          if try_build "j${JOBS}" -j"${JOBS}"; then
+            echo "多线程编译成功"
+          else
+            FAILED_SUB=$(grep -oE 'ERROR: [^ ]+ failed to build' "$LOGDIR/build.log" \
+              | tail -1 | sed 's/^ERROR: //; s/ failed to build$//' || true)
+            case "$FAILED_SUB" in
+              target/linux) VERBOSE_TARGET="target/linux/install" ;;
+              package/*)    VERBOSE_TARGET="$FAILED_SUB/compile" ;;
+              *)            VERBOSE_TARGET="" ;;
+            esac
+            if [ -n "$VERBOSE_TARGET" ]; then
+              make -j1 V=s "$VERBOSE_TARGET" >> "$LOGDIR/build.log" 2>&1 || true
+              tail -60 "$LOGDIR/build.log"
+            elif ! try_build "j1" -j1; then
+              try_build "verbose" -j1 V=s
+            fi
+          fi
+
+          if [ ! -d bin/targets/rtl9617c/generic ] || \
+             [ -z "$(ls -A bin/targets/rtl9617c/generic 2>/dev/null)" ]; then
+            echo "::group::失败定位"
+            grep -nE '(^|[[:space:]])(ERROR:|error:|\*\*\* .*Error [0-9]+)|unable to select|no such package|Image too big' \
+              "$LOGDIR/build.log" | tail -40 || true
+            echo "---- 末尾 40 行 ----"
+            tail -40 "$LOGDIR/build.log" || true
+            echo "::endgroup::"
+            cp -f "$LOGDIR/build.log" "$LOGDIR/failure.log" || true
+            echo "::error::编译失败，详见 build-logs artifact"
+            exit 1
+          fi
+
+          echo "status=success" >> "$GITHUB_OUTPUT"
+          echo "FILE_DATE=_$(date '+%Y%m%d%H%M')" >> "$GITHUB_ENV"
+
+      - name: Upload build logs on failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.key }}-firmware
-          path: artifacts/*
-          if-no-files-found: error
-          retention-days: 30
+          name: build-logs-${{ matrix.key }}-${{ github.run_id }}
+          path: build-logs/
+          if-no-files-found: ignore
 
-      - name: Publish release
-        if: ${{ inputs.publish_release || github.event_name == 'schedule' }}
-        uses: softprops/action-gh-release@v2
+      - name: Save build cache
+        if: >-
+          ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
         with:
-          tag_name: ${{ matrix.key }}-${{ github.run_id }}
-          name: ${{ matrix.name }} - ${{ github.run_id }}
-          body: |
-            Upstream: https://github.com/lyq1996/rtl9617c-openwrt
-            Ref: ${{ inputs.upstream_ref || 'refactor' }}
-            Profile: ${{ matrix.profile }}
-            Build: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          files: artifacts/*
-          draft: false
+          key: ${{ steps.cache-key.outputs.key }}-final
+          path: |
+            ${{ env.CACHE_ROOT }}/.ccache
+            ${{ env.CACHE_ROOT }}/staging_dir/host*
+            ${{ env.CACHE_ROOT }}/staging_dir/tool*
+
+      - name: Organize firmware
+        id: organize
+        if: ${{ steps.compile.outputs.status == 'success' }}
+        run: |
+          cd "$CACHE_ROOT/bin/targets/rtl9617c/generic"
+          rm -rf packages
+          echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp firmware filenames with build time
+        if: ${{ steps.organize.outputs.status == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$FIRMWARE"
+          NOW=$(date '+%Y-%m-%d %H:%M:%S')
+          DATE_PART=${NOW%% *}
+          TIME_PART=${NOW#* }
+          TS="${DATE_PART}_${TIME_PART//:/}(Shanghai)"
+          echo "FW_TS=${TS}" >> "$GITHUB_ENV"
+          for f in *.itb; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]_*Shanghai*) continue ;;
+            esac
+            mv -f -- "$f" "${f%.itb}-${TS}.itb"
+            echo "  $f -> ${f%.itb}-${TS}.itb"
+          done
+          rm -f sha256sums
+          sha256sum * > sha256sums 2>/dev/null || true
+
+      - name: Upload firmware directory
+        if: ${{ steps.organize.outputs.status == 'success' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: rtl9617c-${{ matrix.key }}${{ env.FILE_DATE }}
+          path: ${{ env.FIRMWARE }}/
+          if-no-files-found: error
+
+      - name: Generate release notes
+        id: tag
+        if: >-
+          ${{ env.UPLOAD_RELEASE == 'true' && env.BUILD_SCOPE == 'firmware' && steps.organize.outputs.status == 'success' }}
+        run: |
+          set -euo pipefail
+          TAG=$(printf '%s' "rtl9617c-${{ matrix.profile }}-${{ steps.cache-key.outputs.safe_ref }}" \
+            | sed 's/[^a-zA-Z0-9._-]/-/g')
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## RTL9617C 自动编译固件"
+            echo ""
+            echo "| 项目 | 详情 |"
+            echo "|------|------|"
+            echo "| 机型 | \`${{ matrix.name }}\` |"
+            echo "| Profile | \`${{ matrix.profile }}\` |"
+            echo "| 上游 | ${UPSTREAM_URL} |"
+            echo "| 分支 | \`${UPSTREAM_REF}\` |"
+            echo "| 提交 | \`${{ steps.cache-key.outputs.commit }}\` |"
+            echo "| 编译时间 | ${FW_TS:-$(date '+%Y-%m-%d %H:%M:%S')} (Asia/Shanghai) |"
+            echo ""
+            echo "### 固件文件校验"
+            echo '```'
+            (cd "$FIRMWARE" && sha256sum * 2>/dev/null | grep -v sha256sums)
+            echo '```'
+            echo ""
+            echo "> 固定 tag 滚动发布，取文件名时间戳最新的一份刷机。"
+          } > "$GITHUB_WORKSPACE/release.txt"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: Upload firmware to release
+        if: ${{ steps.tag.outputs.status == 'success' }}
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          body_path: release.txt
+          make_latest: true
           prerelease: true
+          fail_on_unmatched_files: false
+          files: ${{ env.FIRMWARE }}/*
+
+      - name: Delete old workflow runs
+        if: ${{ steps.compile.outputs.status == 'success' }}
+        uses: Mattraks/delete-workflow-runs@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          retain_days: 7
+          keep_minimum_runs: 10
