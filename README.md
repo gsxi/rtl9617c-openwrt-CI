@@ -48,7 +48,7 @@ scripts/defconfig.sh          # 唯一一次 defconfig，并校验目标/机型
 
 `diy-part1.sh` / `diy-part2.sh` ：
 
-- `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / poweroffdevice；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
+- `diy-part1.sh`：`plugins=common` 拉 passwall / smartdns / mosdns / taskplan / nikki；`all` 拉全部 13 个插件；也可填空格分隔的包名。拉取到 `package/custom/`，源码树已有同名包会跳过，拉取失败只告警不中断编译。
 - **拉了包不等于会编译**：还要在 `configs/common.config` 里取消对应 `CONFIG_PACKAGE_xxx=y` 的注释。
 - `diy-part2.sh`：默认时区 `CST-8 / Asia/Shanghai`（含升级保留配置的 uci-defaults）、5G WiFi 国家码 CN / 信道 auto / HE160（检测不支持 160MHz 时回落 HE80）、固件版本追加作者与构建时间。WiFi 参数可用环境变量 `WIFI_5G_COUNTRY` / `WIFI_5G_CHANNEL` / `WIFI_5G_HTMODE` / `WIFI_5G_FALLBACK` 覆盖。
 - 需要额外开机文件可在本仓库创建 `files/`，`prepare-config.sh` 会复制到上游源码根目录。

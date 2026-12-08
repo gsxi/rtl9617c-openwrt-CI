@@ -5,7 +5,7 @@
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何插件（默认，最安全）
-#   common —— passwall / smartdns / mosdns / taskplan / poweroffdevice / nikki
+#   common —— passwall / smartdns / mosdns / taskplan / nikki
 #   all    —— 下表全部插件
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
@@ -48,7 +48,6 @@ luci-app-smartdns|https://github.com/pymumu/luci-app-smartdns|master|
 luci-app-tailscale|https://github.com/asvow/luci-app-tailscale|main|
 luci-app-openlist2|https://github.com/sbwml/luci-app-openlist2|main|luci-app-openlist2
 luci-app-lucky|https://github.com/sirpdboy/luci-app-lucky|main|luci-app-lucky
-luci-app-poweroffdevice|https://github.com/sirpdboy/luci-app-poweroffdevice|main|luci-app-poweroffdevice
 luci-app-owq-wol|https://github.com/isalikai/luci-app-owq-wol|main|
 luci-app-watchdog|https://github.com/sirpdboy/luci-app-watchdog|main|luci-app-watchdog
 luci-app-taskplan|https://github.com/sirpdboy/luci-app-taskplan|main|luci-app-taskplan
@@ -59,7 +58,7 @@ luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nik
 
 case "$MODE" in
   common)
-    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-poweroffdevice luci-app-nikki" ;;
+    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki" ;;
   all)
     ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)
