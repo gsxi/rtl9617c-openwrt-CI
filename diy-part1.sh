@@ -31,22 +31,8 @@ clone() {
   fi
 }
 
-# Argon 主题：无条件替换为 jerrykuku master（与 plugins 开关无关）。
-# 上游 kenzok8 的 luci-app-argon-config 是空兼容包、无 po 目录，导致
-# luci-i18n-argon-config-zh-cn 符号不存在、config 里的 =y 被 defconfig 丢弃。
-# jerrykuku master 的 LUCI_BASENAME:=argon-config + po/zh_Hans 会生成该翻译包。
-echo "=== Argon 主题：切换到 jerrykuku master ==="
-ARGON_TMP="$(mktemp -d)/argon"
-if clone https://github.com/jerrykuku/luci-theme-argon "$ARGON_TMP" master; then
-  # 移除 feeds 里的同名主题，避免 package index 出现重复包
-  rm -rf package/feeds/*/luci-theme-argon 2>/dev/null || true
-  rm -rf "$PKG_DIR/luci-theme-argon"
-  mkdir -p "$PKG_DIR"
-  cp -r "$ARGON_TMP" "$PKG_DIR/luci-theme-argon"
-  echo "✅ luci-theme-argon -> jerrykuku master"
-else
-  echo "::warning::jerrykuku argon 拉取失败，沿用上游主题"
-fi
+# Argon 主题沿用上游 kenzok8 feed 的 luci-theme-argon（自带 po/zh_Hans）。
+# 其中文翻译包由 CONFIG_LUCI_LANG_zh_Hans=y 统一带出，无需换源。
 
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
   echo "未启用可选插件"
