@@ -5,7 +5,7 @@
 #
 # 由 workflow 的 plugins 输入注入 DIY_PLUGINS：
 #   none   —— 不拉任何插件（默认，最安全）
-#   common —— passwall / smartdns / mosdns / taskplan / nikki
+#   common —— passwall / smartdns / mosdns / taskplan / nikki / fluent
 #   all    —— 下表全部插件
 #   也可直接填空格分隔的包名，例如 "luci-app-tailscale luci-app-openclash"
 #
@@ -58,7 +58,7 @@ luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nik
 
 case "$MODE" in
   common)
-    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki" ;;
+    ENABLED="luci-app-passwall luci-app-smartdns luci-app-mosdns luci-app-taskplan luci-app-nikki luci-theme-fluent" ;;
   all)
     ENABLED=$(printf '%s\n' "$PLUGINS" | cut -d'|' -f1 | tr '\n' ' ') ;;
   *)
