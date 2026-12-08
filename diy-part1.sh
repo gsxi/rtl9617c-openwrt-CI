@@ -52,7 +52,7 @@ luci-app-owq-wol|https://github.com/isalikai/luci-app-owq-wol|main|
 luci-app-watchdog|https://github.com/sirpdboy/luci-app-watchdog|main|luci-app-watchdog
 luci-app-taskplan|https://github.com/sirpdboy/luci-app-taskplan|main|luci-app-taskplan
 luci-app-easytier|https://github.com/EasyTier/luci-app-easytier|main|luci-app-easytier
-luci-theme-fluent|https://github.com/LazuliKao/luci-theme-fluent|main|luci-theme-fluent
+luci-theme-fluent|https://github.com/LazuliKao/luci-theme-fluent|package|luci-theme-fluent
 luci-app-nikki|https://github.com/nikkinikki-org/OpenWrt-nikki|main|luci-app-nikki
 "
 
