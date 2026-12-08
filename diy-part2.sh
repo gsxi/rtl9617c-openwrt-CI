@@ -5,6 +5,7 @@
 #   2) 5G WiFi：CN / auto / HE160（不支持 160MHz 时回落）
 #   3) 固件版本追加作者与构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
+#   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
 #
 # 运行目录：上游源码根目录；时机：.config 已写入、make defconfig 之前。
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
@@ -162,6 +163,77 @@ echo "✅ uci-defaults 5G WiFi 脚本已写入"
 if grep -qE '^CONFIG_PACKAGE_(wpad-basic|hostapd-basic)=y' .config 2>/dev/null; then
   echo "::warning::检测到精简版 wpad/hostapd-basic，160MHz 可能不支持"
 fi
+
+# 2c. PT1570 WiFi 面板灯 trigger 兜底（仅 R10 / H10-CU）。
+#     DTS 的 leds 子节点已由 prepare-config.sh 补入，内核注册灯时按
+#     default-trigger 绑定。这里只兜底：若 sysfs 节点已注册但 trigger 仍是
+#     none（保留配置升级、或 LED 服务在 rtw89 probe 前 reload），直接写 sysfs
+#     补绑。不写 uci、不 reload led，避免覆盖用户个性化 LED 配置。
+case "${PROFILE:-}" in
+  youhua_pt1570_r10_4ge|youhua_pt1570_h10_cu_2p5g)
+    mkdir -p files/etc/init.d
+    cat > files/etc/init.d/pt1570-wifi-leds <<'WLEOF'
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+# PT1570-R10 / PT1570-H10-CU WiFi 面板灯 trigger 兜底绑定。
+# 实测映射（iw dev）：phy0 = 2.4G (Youku)，phy1 = 5G (Youku_5G)。
+
+START=96
+USE_PROCD=1
+
+EXTRA_COMMANDS="apply"
+EXTRA_HELP="	apply	Bind WiFi LEDs to radio triggers (waits for rtw89 probe)"
+
+start_service() {
+	procd_open_instance
+	procd_set_param command "$0" apply
+	procd_set_param oneshot
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+apply() {
+	local i=0 d cur name trg
+	local bn=""
+
+	[ -x /usr/bin/board_name ] && bn=$(board_name 2>/dev/null)
+	[ -z "$bn" ] && bn=$(tr '\0' ' ' < /proc/device-tree/compatible 2>/dev/null)
+	case "$bn" in
+		*youhua,pt1570-r10*|*youhua,pt1570-h10-cu*) : ;;
+		*) exit 0 ;;
+	esac
+
+	# 等 rtw89 AP LED 注册（PCIe probe + AP firmware 加载，boot 后数秒）
+	while [ "$i" -lt 45 ]; do
+		[ -f /sys/class/leds/LED_WLAN_5G/trigger ] && \
+		[ -f /sys/class/leds/LED_WLAN_2G/trigger ] && break
+		i=$((i + 1))
+		sleep 1
+	done
+
+	for pair in "LED_WLAN_5G phy1radio" "LED_WLAN_2G phy0radio"; do
+		set -- $pair
+		name="$1"; trg="$2"
+		d="/sys/class/leds/$name/trigger"
+		[ -f "$d" ] || { logger -t pt1570-wifi-leds "$name sysfs not found; skip"; continue; }
+		cur=$(cat "$d" 2>/dev/null)
+		case "$cur" in
+			*"[$trg]"*) continue ;;
+		esac
+		if echo "$trg" > "$d" 2>/dev/null; then
+			logger -t pt1570-wifi-leds "bound $name -> $trg"
+		else
+			logger -t pt1570-wifi-leds "failed to bind $name -> $trg (trigger unavailable?)"
+		fi
+	done
+	exit 0
+}
+WLEOF
+    chmod +x files/etc/init.d/pt1570-wifi-leds
+    echo "✅ pt1570-wifi-leds trigger 兜底脚本已注入 ($PROFILE)"
+    ;;
+esac
 
 # 3. 固件版本信息：作者 + 构建时间
 [ -z "$FW_BUILD_TIME" ] && FW_BUILD_TIME="$(TZ="${TZ:-Asia/Shanghai}" date '+%Y-%m-%d %H:%M')"

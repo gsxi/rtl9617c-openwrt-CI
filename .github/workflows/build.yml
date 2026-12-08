@@ -300,6 +300,7 @@ jobs:
 
       - name: Apply defaults (diy-part2.sh)
         env:
+          PROFILE: ${{ matrix.profile }}
           FW_AUTHOR: ${{ inputs.fw_author || 'lu-1991' }}
           WIFI_5G_COUNTRY: CN
           WIFI_5G_CHANNEL: auto
