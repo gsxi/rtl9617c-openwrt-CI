@@ -11,6 +11,7 @@ env:
   TZ: Asia/Shanghai
   IGNORE_CACHE: ${{ inputs.ignore_cache || 'false' }}
   UPLOAD_RELEASE: ${{ inputs.upload_release || 'true' }}
+  PRUNE_RELEASE: ${{ inputs.prune_release || 'true' }}
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 on:
@@ -76,6 +77,14 @@ on:
           - "true"
       upload_release:
         description: "固件发布到 Release"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      prune_release:
+        description: "上传前清理 Release 中的旧固件（保留本次产物）"
         required: false
         default: "true"
         type: choice
@@ -507,6 +516,32 @@ jobs:
             echo "> 固定 tag 滚动发布，取文件名时间戳最新的一份刷机。"
           } > "$GITHUB_WORKSPACE/release.txt"
           echo "status=success" >> "$GITHUB_OUTPUT"
+
+      # 固定 tag 滚动发布：旧固件名带时间戳，同名覆盖不到，会一直累积。
+      # 只删资产、不删 Release 和 tag，下载链接继续有效；编译失败时不执行。
+      - name: Prune stale release assets
+        if: ${{ env.UPLOAD_RELEASE == 'true' && env.PRUNE_RELEASE == 'true' && steps.tag.outputs.status == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          REL_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
+          if [ -z "$REL_ID" ]; then
+            echo "Release $TAG 尚不存在，跳过清理"
+            exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$REL_ID/assets" \
+            --jq '.[].name' 2>/dev/null > assets.txt || true
+          COUNT=0
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            echo "删除旧资产: $name"
+            gh release delete-asset "$TAG" "$name" --repo "$GITHUB_REPOSITORY" -y 2>/dev/null || true
+            COUNT=$((COUNT + 1))
+          done < assets.txt
+          echo "已清理 $COUNT 个旧资产（Release $TAG 本身保留）"
 
       - name: Upload firmware to release
         if: ${{ steps.tag.outputs.status == 'success' }}
