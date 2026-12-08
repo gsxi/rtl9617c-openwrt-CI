@@ -17,9 +17,36 @@
 set -u
 
 MODE="${DIY_PLUGINS:-none}"
+PKG_DIR="package/custom"
 echo "=========================================="
 echo "拉取可选插件 (diy-part1.sh): ${MODE}"
 echo "=========================================="
+
+clone() {
+  local url="$1" dir="$2" br="$3"
+  if [ -n "$br" ]; then
+    git clone --depth 1 -b "$br" "$url" "$dir" >/dev/null 2>&1
+  else
+    git clone --depth 1 "$url" "$dir" >/dev/null 2>&1
+  fi
+}
+
+# Argon 主题：无条件替换为 jerrykuku master（与 plugins 开关无关）。
+# 上游 kenzok8 的 luci-app-argon-config 是空兼容包、无 po 目录，导致
+# luci-i18n-argon-config-zh-cn 符号不存在、config 里的 =y 被 defconfig 丢弃。
+# jerrykuku master 的 LUCI_BASENAME:=argon-config + po/zh_Hans 会生成该翻译包。
+echo "=== Argon 主题：切换到 jerrykuku master ==="
+ARGON_TMP="$(mktemp -d)/argon"
+if clone https://github.com/jerrykuku/luci-theme-argon "$ARGON_TMP" master; then
+  # 移除 feeds 里的同名主题，避免 package index 出现重复包
+  rm -rf package/feeds/*/luci-theme-argon 2>/dev/null || true
+  rm -rf "$PKG_DIR/luci-theme-argon"
+  mkdir -p "$PKG_DIR"
+  cp -r "$ARGON_TMP" "$PKG_DIR/luci-theme-argon"
+  echo "✅ luci-theme-argon -> jerrykuku master"
+else
+  echo "::warning::jerrykuku argon 拉取失败，沿用上游主题"
+fi
 
 if [ "$MODE" = "none" ] || [ -z "$MODE" ]; then
   echo "未启用可选插件"
@@ -53,17 +80,7 @@ case "$MODE" in
     ENABLED="$MODE" ;;
 esac
 
-PKG_DIR="package/custom"
 mkdir -p "$PKG_DIR"
-
-clone() {
-  local url="$1" dir="$2" br="$3"
-  if [ -n "$br" ]; then
-    git clone --depth 1 -b "$br" "$url" "$dir" >/dev/null 2>&1
-  else
-    git clone --depth 1 "$url" "$dir" >/dev/null 2>&1
-  fi
-}
 
 add_plugin() {
   local name="$1" url="$2" br="$3" sub="$4"
