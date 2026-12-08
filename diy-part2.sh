@@ -65,6 +65,23 @@ EOF
 chmod +x files/etc/uci-defaults/98-luci-lang-cn
 echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 
+# 1c. Argon 主题：argon 自带的 30_luci-theme-argon 只在首次安装时设默认主题，
+#     保留配置升级（PKG_UPGRADE=1）会跳过。这里兜底：仅当未注册 argon 主题时设置，
+#     不覆盖用户手动选过的主题。
+cat > files/etc/uci-defaults/97-luci-theme-argon <<'EOF'
+#!/bin/sh
+uci -q get luci.themes.Argon >/dev/null 2>&1 && exit 0
+uci -q get luci.main.mediaurlbase 2>/dev/null | grep -q '/luci-static/' && exit 0
+uci -q batch <<'UCI'
+set luci.themes.Argon=/luci-static/argon
+set luci.main.mediaurlbase=/luci-static/argon
+commit luci
+UCI
+exit 0
+EOF
+chmod +x files/etc/uci-defaults/97-luci-theme-argon
+echo "✅ uci-defaults Argon 默认主题兜底"
+
 # 时区数据库与无线工具（供 LuCI 与运行期能力检测使用）
 if [ -f .config ]; then
   for pkg in zoneinfo-asia iw; do
