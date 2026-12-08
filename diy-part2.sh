@@ -4,6 +4,7 @@
 #   1) 时区 CST-8 / Asia/Shanghai（含升级保留配置的 uci-defaults）
 #   2) 5G WiFi：CN / auto / HE160（不支持 160MHz 时回落）
 #   3) 固件版本追加作者与构建时间
+#   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #
 # 运行目录：上游源码根目录；时机：.config 已写入、make defconfig 之前。
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
@@ -47,6 +48,22 @@ exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-timezone-cn
 echo "✅ uci-defaults 时区脚本已写入"
+
+# 1b. LuCI 默认语言：翻译包安装后只在语言下拉框注册 zh_cn，不会自动切换。
+#     仅在未设置或 auto 时写入 zh_cn，不覆盖用户已手动选好的语言。
+cat > files/etc/uci-defaults/98-luci-lang-cn <<'EOF'
+#!/bin/sh
+lang="$(uci -q get luci.main.lang)"
+case "$lang" in
+  ''|auto)
+    uci -q set luci.main.lang='zh_cn'
+    uci -q commit luci
+    ;;
+esac
+exit 0
+EOF
+chmod +x files/etc/uci-defaults/98-luci-lang-cn
+echo "✅ uci-defaults LuCI 默认语言 -> zh_cn"
 
 # 时区数据库与无线工具（供 LuCI 与运行期能力检测使用）
 if [ -f .config ]; then
