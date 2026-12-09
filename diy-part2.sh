@@ -2,8 +2,7 @@
 # ================================================================
 # diy-part2.sh —— 默认值定制
 #   1) 时区 CST-8 / Asia/Shanghai（含升级保留配置的 uci-defaults）
-#   2) 5G WiFi：CN / auto / HE160（不支持 160MHz 时回落）
-#   3) 固件版本追加作者与构建时间
+#   2) 固件版本追加作者与构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
 #   6) PT1570-H10-CU 物理按钮固化：无线按钮切 WiFi，指示灯按钮短按切灯（2d 段）
@@ -14,17 +13,12 @@
 
 set -euo pipefail
 
-WIFI_5G_COUNTRY="${WIFI_5G_COUNTRY:-CN}"
-WIFI_5G_CHANNEL="${WIFI_5G_CHANNEL:-auto}"
-WIFI_5G_HTMODE="${WIFI_5G_HTMODE:-HE160}"
-WIFI_5G_FALLBACK="${WIFI_5G_FALLBACK:-HE80}"
 FW_AUTHOR="${FW_AUTHOR:-lu-1991}"
 FW_BUILD_TIME="${FW_BUILD_TIME:-}"
 FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "=========================================="
 echo "默认值定制 (diy-part2.sh)"
-echo "5G: country=$WIFI_5G_COUNTRY channel=$WIFI_5G_CHANNEL htmode=$WIFI_5G_HTMODE fallback=$WIFI_5G_FALLBACK"
 echo "作者: $FW_AUTHOR"
 echo "=========================================="
 
@@ -84,86 +78,15 @@ EOF
 chmod +x files/etc/uci-defaults/97-luci-theme-argon
 echo "✅ uci-defaults Argon 默认主题兜底"
 
-# 时区数据库与无线工具（供 LuCI 与运行期能力检测使用）
+# 时区数据库（时区脚本与 LuCI 需要）
 if [ -f .config ]; then
-  for pkg in zoneinfo-asia iw; do
-    sed -i "/^CONFIG_PACKAGE_${pkg}=/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config
-    echo "CONFIG_PACKAGE_${pkg}=y" >> .config
-    echo "✅ $pkg 已加入 .config"
-  done
+  pkg=zoneinfo-asia
+  sed -i "/^CONFIG_PACKAGE_${pkg}=/d; /^# CONFIG_PACKAGE_${pkg} is not set/d" .config
+  echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+  echo "✅ $pkg 已加入 .config"
 fi
 
-# 2a. 编译期：把无线 detect 脚本的 5G 默认信道改为 auto（best effort）
-DETECT_SCRIPT=""
-for cand in \
-  "package/kernel/mac80211/files/lib/wifi/mac80211.sh" \
-  "package/kernel/mac80211/files/lib/wifi/mac80211.uc" \
-  "package/network/services/hostapd/files/lib/wifi/mac80211.sh"; do
-  [ -f "$cand" ] && { DETECT_SCRIPT="$cand"; break; }
-done
-if [ -n "$DETECT_SCRIPT" ]; then
-  sed -i "s/option channel '36'/option channel 'auto'/g; s/option channel='36'/option channel='auto'/g" "$DETECT_SCRIPT"
-  echo "✅ detect 脚本 5G 默认信道 -> auto ($DETECT_SCRIPT)"
-else
-  echo "::warning::未找到无线 detect 脚本，由 uci-defaults 兜底"
-fi
-
-# 2b. 运行期：首启强制刷 5G 国家码/信道/频宽，保留配置升级也生效
-cat > files/etc/uci-defaults/96-wifi-5g-cn <<UCEOF
-#!/bin/sh
-COUNTRY='$WIFI_5G_COUNTRY'
-CHANNEL='$WIFI_5G_CHANNEL'
-HTMODE='$WIFI_5G_HTMODE'
-FALLBACK='$WIFI_5G_FALLBACK'
-
-log() { logger -t wifi-5g "\$@"; }
-
-[ -f /etc/config/wireless ] || { command -v wifi >/dev/null 2>&1 && wifi config >/dev/null 2>&1; }
-[ -f /etc/config/wireless ] || { log "未找到 /etc/config/wireless，跳过"; exit 0; }
-
-support_160() {
-  local phy="\$1"
-  [ -z "\$phy" ] && return 1
-  command -v iw >/dev/null 2>&1 || return 1
-  iw phy "\$phy" info 2>/dev/null | grep -qE '160 MHz|80\+80 MHz' || return 1
-  return 0
-}
-
-changed=0
-for dev in \$(uci -q show wireless 2>/dev/null | grep -F '=wifi-device' | cut -d. -f2 | cut -d= -f1); do
-  band=\$(uci -q get wireless.\$dev.band 2>/dev/null)
-  hwmode=\$(uci -q get wireless.\$dev.hwmode 2>/dev/null)
-  if [ "\$band" != "5g" ]; then
-    [ -z "\$band" ] && [ "\$hwmode" = "11a" ] || continue
-  fi
-
-  ht="\$HTMODE"
-  phy=\$(uci -q get wireless.\$dev.phy 2>/dev/null)
-  if [ -n "\$phy" ] && ! support_160 "\$phy"; then
-    ht="\$FALLBACK"
-    log "\$dev：不支持 160MHz，回落为 \$ht"
-  fi
-
-  uci -q set wireless.\$dev.country="\$COUNTRY"
-  uci -q set wireless.\$dev.country_ie='1'
-  uci -q set wireless.\$dev.channel="\$CHANNEL"
-  uci -q set wireless.\$dev.htmode="\$ht"
-  log "\$dev：country=\$COUNTRY channel=\$CHANNEL htmode=\$ht"
-  changed=1
-done
-
-if [ "\$changed" = "1" ]; then
-  uci -q commit wireless
-  command -v wifi >/dev/null 2>&1 && wifi reload >/dev/null 2>&1 || true
-fi
-exit 0
-UCEOF
-chmod +x files/etc/uci-defaults/96-wifi-5g-cn
-echo "✅ uci-defaults 5G WiFi 脚本已写入"
-
-if grep -qE '^CONFIG_PACKAGE_(wpad-basic|hostapd-basic)=y' .config 2>/dev/null; then
-  echo "::warning::检测到精简版 wpad/hostapd-basic，160MHz 可能不支持"
-fi
+# 5G WiFi 设置（国家码 / 信道 / 频宽）完全沿用上游源码默认值，不再覆盖。
 
 # 2c. PT1570 WiFi 面板灯 trigger 兜底（仅 R10 / H10-CU）。
 #     DTS 的 leds 子节点已由 prepare-config.sh 补入，内核注册灯时按

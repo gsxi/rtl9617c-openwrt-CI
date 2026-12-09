@@ -302,10 +302,6 @@ jobs:
         env:
           PROFILE: ${{ matrix.profile }}
           FW_AUTHOR: ${{ inputs.fw_author || 'lu-1991' }}
-          WIFI_5G_COUNTRY: CN
-          WIFI_5G_CHANNEL: auto
-          WIFI_5G_HTMODE: HE160
-          WIFI_5G_FALLBACK: HE80
         run: |
           cd "$CACHE_ROOT"
           bash "$GITHUB_WORKSPACE/diy-part2.sh"
