@@ -2,6 +2,7 @@
 # ================================================================
 # diy-part2.sh —— 默认值定制
 #   1) 时区 CST-8 / Asia/Shanghai（含升级保留配置的 uci-defaults）
+#   1a) 主机名 = 机型名（去掉 4GE / 2P5G / CU / CT 后缀）
 #   2) 固件版本追加作者与构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
@@ -32,6 +33,28 @@ else
   echo "::warning::未找到 $CFG，跳过"
 fi
 
+# 1a. 主机名 = 机型名：去掉网口与形态后缀（4GE / 2P5G / CU / CT）。
+#     youhua_pt1570_h10_cu_2p5g -> PT1570-H10
+#     youhua_pt1570_r10_4ge     -> PT1570-R10
+#     youhua_pt1500_h01_2p5g    -> PT1500-H01
+#     tianyi_tyfza1_4ge         -> TYFZA1
+#     tianyi_tyfza1_2p5g_asic   -> TYFZA1-ASIC（ASIC 是硬件差异，保留）
+profile_hostname() {
+  printf '%s' "${1:-}" \
+    | tr '[:lower:]' '[:upper:]' \
+    | sed -E 's/^(TIANYI|YOUHUA)_//; s/_(4GE|2P5G|CU|CT)//g; s/_ASIC$/-ASIC/; s/_/-/g'
+}
+
+HOSTNAME_MODEL="$(profile_hostname "${PROFILE:-}")"
+if [ -n "$HOSTNAME_MODEL" ] && [ -f "$CFG" ]; then
+  # config_generate 首次开机生成 /etc/config/system 时写死 hostname，
+  # 从源头改掉，避免首次开机仍是 OpenWrt / ImmortalWrt。
+  sed -i -E "s/(set system\.@system\[-1\]\.hostname=).*/\1'${HOSTNAME_MODEL}'/" "$CFG"
+  echo "✅ 默认主机名 -> $HOSTNAME_MODEL (profile=${PROFILE:-})"
+else
+  echo "::warning::无法确定主机名（PROFILE='${PROFILE:-}'），跳过"
+fi
+
 mkdir -p files/etc/uci-defaults
 cat > files/etc/uci-defaults/99-timezone-cn <<'EOF'
 #!/bin/sh
@@ -44,6 +67,25 @@ exit 0
 EOF
 chmod +x files/etc/uci-defaults/99-timezone-cn
 echo "✅ uci-defaults 时区脚本已写入"
+
+# 1a2. 保留配置升级（sysupgrade -c）时 /etc/config/system 已存在，
+#      config_generate 不会再跑，主机名会沿用旧值。这里仅当仍是默认值时改成机型名，
+#      不覆盖用户手动改过的主机名。
+if [ -n "$HOSTNAME_MODEL" ]; then
+  cat > files/etc/uci-defaults/96-hostname-model <<EOF
+#!/bin/sh
+cur="\$(uci -q get system.@system[0].hostname)"
+case "\$cur" in
+  ''|OpenWrt|ImmortalWrt)
+    uci -q set system.@system[0].hostname='${HOSTNAME_MODEL}'
+    uci -q commit system
+    ;;
+esac
+exit 0
+EOF
+  chmod +x files/etc/uci-defaults/96-hostname-model
+  echo "✅ uci-defaults 主机名兜底 -> $HOSTNAME_MODEL"
+fi
 
 # 1b. LuCI 默认语言：翻译包安装后只在语言下拉框注册 zh_cn，不会自动切换。
 #     仅在未设置或 auto 时写入 zh_cn，不覆盖用户已手动选好的语言。
