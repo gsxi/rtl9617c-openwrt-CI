@@ -7,6 +7,7 @@
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
 #   6) PT1570-H10-CU 物理按钮固化：无线按钮切 WiFi，指示灯按钮短按切灯（2d 段）
+#   7) WiFi 首次开机默认启用（编译期补丁，2bis 段）
 #
 # 运行目录：上游源码根目录；时机：.config 已写入、make defconfig 之前。
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
@@ -36,7 +37,7 @@ fi
 #     youhua_pt1570_r10_4ge     -> PT1570-R10
 #     youhua_pt1500_h01_2p5g    -> PT1500-H01
 #     tianyi_tyfza1_4ge         -> TYFZA1
-#     tianyi_tyfza1_2p5g_asic   -> TYFZA1（ASIC 只是硬件形态差异，同样去掉）
+#     tianyi_tyfza1_2p5g_asic   -> TYFZA1
 profile_hostname() {
   printf '%s' "${1:-}" \
     | tr '[:lower:]' '[:upper:]' \
@@ -126,7 +127,24 @@ if [ -f .config ]; then
   echo "✅ $pkg 已加入 .config"
 fi
 
-# 5G WiFi 设置（国家码 / 信道 / 频宽）完全沿用上游源码默认值，不再覆盖。
+# 2bis. WiFi 首次开机默认启用。
+#   上游 ucode detect 脚本 mac80211.uc 生成 /etc/config/wireless：
+#   - lyq1996/rtl9617c-openwrt (refactor)：disabled='${defaults ? 0 : 1}'，
+#     本仓库 board.d/04_wireless 只设国家码 CN、无默认 SSID，defaults 为空
+#     -> disabled=1，首次开机 WiFi 不启动。
+#   - crysister/rtl9617c-immortalwrt (master)：已是 disabled='0'（无需改）。
+#   编译期统一改成 '0'：全新配置首次开机即带出启用的 AP，跟源码无关。
+DETECT_UC="package/network/config/wifi-scripts/files/lib/wifi/mac80211.uc"
+if [ -f "$DETECT_UC" ]; then
+  if grep -qF "disabled='\${defaults ? 0 : 1}'" "$DETECT_UC"; then
+    sed -i "s/disabled='\${defaults ? 0 : 1}'/disabled='0'/" "$DETECT_UC"
+    echo "✅ WiFi 首次开机启用：$DETECT_UC disabled -> 0"
+  else
+    echo "✅ WiFi 首次开机启用：$DETECT_UC 已是 disabled=0，无需修改"
+  fi
+else
+  echo "::warning::未找到 $DETECT_UC，跳过编译期 WiFi 启用补丁"
+fi
 
 # 2c. PT1570 WiFi 面板灯 trigger 兜底（仅 R10 / H10-CU）。
 #     DTS 的 leds 子节点已由 prepare-config.sh 补入，内核注册灯时按
