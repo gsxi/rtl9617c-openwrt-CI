@@ -54,11 +54,6 @@ on:
           - none
           - common
           - all
-      fw_author:
-        description: "固件版本后缀作者名"
-        required: false
-        default: lu
-        type: string
       scope:
         description: "构建范围（toolchain-only 仅预热缓存）"
         required: true
@@ -302,7 +297,6 @@ jobs:
       - name: Apply defaults (diy-part2.sh)
         env:
           PROFILE: ${{ matrix.profile }}
-          FW_AUTHOR: ${{ inputs.fw_author || 'lu-1991' }}
         run: |
           cd "$CACHE_ROOT"
           bash "$GITHUB_WORKSPACE/diy-part2.sh"

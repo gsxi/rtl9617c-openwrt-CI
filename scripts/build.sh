@@ -25,7 +25,7 @@ cd "$SRC"
 
 DIY_PLUGINS="${DIY_PLUGINS:-none}" bash "$ROOT/diy-part1.sh"
 bash "$ROOT/scripts/prepare-config.sh" "$PROFILE"
-FW_AUTHOR="${FW_AUTHOR:-lu-1991}" bash "$ROOT/diy-part2.sh"
+bash "$ROOT/diy-part2.sh"
 bash "$ROOT/scripts/defconfig.sh" "$SRC"
 
 make -j"$(nproc)" download || make -j1 download

@@ -3,7 +3,7 @@
 # diy-part2.sh —— 默认值定制
 #   1) 时区 CST-8 / Asia/Shanghai（含升级保留配置的 uci-defaults）
 #   1a) 主机名 = 机型名（去掉 4GE / 2P5G / CU / CT 后缀）
-#   2) 固件版本追加作者与构建时间
+#   2) 固件版本只追加构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
 #   6) PT1570-H10-CU 物理按钮固化：无线按钮切 WiFi，指示灯按钮短按切灯（2d 段）
@@ -14,13 +14,11 @@
 
 set -euo pipefail
 
-FW_AUTHOR="${FW_AUTHOR:-lu-1991}"
 FW_BUILD_TIME="${FW_BUILD_TIME:-}"
 FW_DESC_SUFFIX="${FW_DESC_SUFFIX:-}"
 
 echo "=========================================="
 echo "默认值定制 (diy-part2.sh)"
-echo "作者: $FW_AUTHOR"
 echo "=========================================="
 
 # 1. 首次开机生成的 /etc/config/system
@@ -38,11 +36,11 @@ fi
 #     youhua_pt1570_r10_4ge     -> PT1570-R10
 #     youhua_pt1500_h01_2p5g    -> PT1500-H01
 #     tianyi_tyfza1_4ge         -> TYFZA1
-#     tianyi_tyfza1_2p5g_asic   -> TYFZA1-ASIC（ASIC 是硬件差异，保留）
+#     tianyi_tyfza1_2p5g_asic   -> TYFZA1（ASIC 只是硬件形态差异，同样去掉）
 profile_hostname() {
   printf '%s' "${1:-}" \
     | tr '[:lower:]' '[:upper:]' \
-    | sed -E 's/^(TIANYI|YOUHUA)_//; s/_(4GE|2P5G|CU|CT)//g; s/_ASIC$/-ASIC/; s/_/-/g'
+    | sed -E 's/^(TIANYI|YOUHUA)_//; s/_(4GE|2P5G|CU|CT|ASIC)//g; s/_/-/g'
 }
 
 HOSTNAME_MODEL="$(profile_hostname "${PROFILE:-}")"
@@ -249,7 +247,7 @@ WPSEOF
     ;;
 esac
 
-# 3. 固件版本信息：作者 + 构建时间
+# 3. 固件版本信息：只追加构建时间（不带作者）
 [ -z "$FW_BUILD_TIME" ] && FW_BUILD_TIME="$(TZ="${TZ:-Asia/Shanghai}" date '+%Y-%m-%d %H:%M')"
 VER_CODE="$(sed -n 's/^CONFIG_VERSION_CODE="\(.*\)"$/\1/p' .config 2>/dev/null || true)"
 if [ -n "$VER_CODE" ]; then
@@ -257,7 +255,7 @@ if [ -n "$VER_CODE" ]; then
 else
   DESC_BODY='%D %V'
 fi
-[ -z "$FW_DESC_SUFFIX" ] && FW_DESC_SUFFIX="· ${FW_AUTHOR} · ${FW_BUILD_TIME}"
+[ -z "$FW_DESC_SUFFIX" ] && FW_DESC_SUFFIX="· ${FW_BUILD_TIME}"
 
 FW_DESC_LINE="DISTRIB_DESCRIPTION='${DESC_BODY} ${FW_DESC_SUFFIX}'"
 OSREL_LINE="OPENWRT_RELEASE=\"${DESC_BODY} ${FW_DESC_SUFFIX}\""
@@ -293,4 +291,4 @@ if [ -f "$OSREL_TPL" ]; then
   echo "✅ os-release 已同步"
 fi
 
-echo "🎉 diy-part2.sh 完成 (author=$FW_AUTHOR)"
+echo "🎉 diy-part2.sh 完成 (hostname=${HOSTNAME_MODEL:-?})"
