@@ -549,7 +549,8 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.release_tag }}
           body_path: release.txt
-          make_latest: true
+          # 每个机型一个固定 tag 滚动更新，且都是 prerelease；
+          # GitHub 不允许把 prerelease 标为 latest，故不设 make_latest（设了也会被忽略）。
           prerelease: true
           fail_on_unmatched_files: false
           files: ${{ env.FIRMWARE }}/*
