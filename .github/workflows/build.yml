@@ -99,6 +99,7 @@ on:
       - "configs/**"
       - "scripts/**"
       - "patches/**"
+      - "files/**"
       - ".github/workflows/build.yml"
 
 permissions:
