@@ -429,7 +429,7 @@ jobs:
 
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: build-logs-${{ matrix.key }}-${{ github.run_id }}
           path: build-logs/
@@ -479,7 +479,7 @@ jobs:
 
       - name: Upload firmware directory
         if: ${{ steps.organize.outputs.status == 'success' }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: rtl9617c-${{ env.SOURCE_SLUG }}-${{ matrix.key }}${{ env.FILE_DATE }}
           path: ${{ env.FIRMWARE }}/
@@ -543,7 +543,7 @@ jobs:
 
       - name: Upload firmware to release
         if: ${{ steps.tag.outputs.status == 'success' }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
