@@ -26,7 +26,7 @@ on:
           - lyq1996/rtl9617c-openwrt
           - crysister/rtl9617c-immortalwrt
       device:
-        description: "机型（all=全部；ASIC/4GE 仅 ImmortalWrt 源码）"
+        description: "机型（all=全部）"
         required: true
         default: all
         type: choice
@@ -125,9 +125,9 @@ jobs:
             {"key":"pt1500-h01","profile":"youhua_pt1500_h01_2p5g","name":"PT1500-H01-2.5G","src":"both"},
             {"key":"pt1570-h10-cu","profile":"youhua_pt1570_h10_cu_2p5g","name":"PT1570-H10-CU-2.5G","src":"both"},
             {"key":"pt1570-r10","profile":"youhua_pt1570_r10_4ge","name":"PT1570-R10-4GE","src":"both"},
-            {"key":"tyfza1-4ge","profile":"tianyi_tyfza1_4ge","name":"TYFZA1-4GE","src":"immortalwrt"},
-            {"key":"tyfza1-2p5g-asic","profile":"tianyi_tyfza1_2p5g_asic","name":"TYFZA1-2.5G-ASIC","src":"immortalwrt"},
-            {"key":"tyfza1-4ge-asic","profile":"tianyi_tyfza1_4ge_asic","name":"TYFZA1-4GE-ASIC","src":"immortalwrt"}
+            {"key":"tyfza1-4ge","profile":"tianyi_tyfza1_4ge","name":"TYFZA1-4GE","src":"both"},
+            {"key":"tyfza1-2p5g-asic","profile":"tianyi_tyfza1_2p5g_asic","name":"TYFZA1-2.5G-ASIC","src":"both"},
+            {"key":"tyfza1-4ge-asic","profile":"tianyi_tyfza1_4ge_asic","name":"TYFZA1-4GE-ASIC","src":"both"}
           ]'
           case "$SOURCE" in
             crysister/*) SRC="immortalwrt" ;;
