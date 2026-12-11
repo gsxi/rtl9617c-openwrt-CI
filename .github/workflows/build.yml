@@ -88,14 +88,6 @@ on:
           - "false"
   schedule:
     - cron: "0 18 * * 0"
-  push:
-    branches: [main]
-    paths:
-      - "configs/**"
-      - "scripts/**"
-      - "patches/**"
-      - "files/**"
-      - ".github/workflows/build.yml"
 
 permissions:
   contents: write
