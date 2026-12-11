@@ -6,8 +6,10 @@
 #   2) 固件版本只追加构建时间
 #   4) LuCI 默认语言 zh_cn（翻译包只注册语言选项，不会自动切换）
 #   5) PT1570 R10/H10-CU 的 WiFi 面板灯 trigger 兜底（2c 段）
-#   6) PT1570-H10-CU 物理按钮固化：无线按钮切 WiFi，指示灯按钮短按切灯（2d 段）
-#   7) WiFi 首次开机默认启用（编译期补丁，2bis 段）
+#   6) WiFi 首次开机默认启用（编译期补丁，2bis 段）
+#
+# 注：H10-CU 按钮已由上游 DTS 原生改为 KEY_RFKILL / KEY_LIGHTS_TOGGLE，
+#     并自带 rc.button/rfkill + lights_toggle（含防抖），不再需要覆盖脚本。
 #
 # 运行目录：上游源码根目录；时机：.config 已写入、make defconfig 之前。
 # 写入 .config 的 CONFIG_PACKAGE_* 会由随后的 defconfig 展开。
@@ -214,54 +216,6 @@ apply() {
 WLEOF
     chmod +x files/etc/init.d/pt1570-wifi-leds
     echo "✅ pt1570-wifi-leds trigger 兜底脚本已注入 ($PROFILE)"
-    ;;
-esac
-
-# 2d. PT1570-H10-CU 物理按钮固化（无线 / 指示灯）。
-#     硬件映射：gpio3:3 KEY_WLAN -> BUTTON=wlan；gpio3:7 KEY_WPS_BUTTON -> BUTTON=wps。
-#     固件 rc.button 缺 wlan 脚本，事件被丢弃；wps 又只做 WPS、不切面板灯。
-#     这里把现场已验证的脚本写进 files/ 覆盖层，重刷即固化，无需再接 TTL 现场改。
-#     仅对 H10-CU 生效；R10 按钮映射未经实测，不改动。
-case "${PROFILE:-}" in
-  youhua_pt1570_h10_cu_2p5g)
-    mkdir -p files/etc/rc.button
-
-    # 无线按钮：驱动发的事件名是 wlan（不是 wifi / rfkill），转给固件原版 rfkill。
-    # 指向 /etc/rc.button/rfkill（固件自带），不依赖调试期临时备份的 rfkill.orig。
-    cat > files/etc/rc.button/wlan <<'WLANEOF'
-#!/bin/sh
-# KEY_WLAN -> driver emits BUTTON=wlan -> forward to stock rfkill toggle
-exec /etc/rc.button/rfkill "$@"
-WLANEOF
-    chmod +x files/etc/rc.button/wlan
-
-    # 指示灯按钮：保留原版 wps 为 wps.bak，便于现场回滚。
-    cat > files/etc/rc.button/wps.bak <<'WPSBAKEOF'
-#!/bin/sh
-[ "$ACTION" = "pressed" ] && exit 5
-for script in /etc/rc.wps/*; do
-	[ -x "$script" ] || continue
-	"$script" && break
-done
-WPSBAKEOF
-    chmod +x files/etc/rc.button/wps.bak
-
-    # 短按(<3s)切面板灯；长按(>=3s)仍走固件 WPS 流程。
-    cat > files/etc/rc.button/wps <<'WPSEOF'
-#!/bin/sh
-# gpio3:7 button: short press (<3s) toggles panel LEDs, long press (>=3s) keeps WPS
-[ "$ACTION" = "pressed" ] && exit 5
-if [ "${SEEN:-0}" -lt 3 ]; then
-    exec /etc/rc.button/lights_toggle "$@"
-fi
-for script in /etc/rc.wps/*; do
-	[ -x "$script" ] || continue
-	"$script" && break
-done
-WPSEOF
-    chmod +x files/etc/rc.button/wps
-
-    echo "✅ PT1570-H10-CU 按钮修复已固化 (wlan->rfkill, wps 短按切灯/长按 WPS)"
     ;;
 esac
 

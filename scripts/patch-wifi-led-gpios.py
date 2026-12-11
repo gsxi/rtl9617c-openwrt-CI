@@ -18,7 +18,9 @@
       active-low         —— 低电平点亮（老补丁语义）
       linux,default-trigger —— phy1radio / phy0radio（实机确认 phy0=2.4G, phy1=5G）
 
-幂等：检测到 LED_WLAN_5G / LED_WLAN_2G 已存在则原样返回。
+幂等：节点已存在且带 trigger 则跳过；节点已存在但缺 trigger（上游新版 DTS
+已自带 LED_WLAN_5G / LED_WLAN_2G 节点）则只补 trigger 行，不再报错；
+节点不存在则整块插入。
 用法：patch-wifi-led-gpios.py <源码根> <DTS 相对路径>
 """
 import pathlib
@@ -46,15 +48,11 @@ PORTS = [
 
 
 def insert_into_port(text: str, port: str, label: str, trigger: str, path: str) -> str:
-    if label in text:
-        print(f"  {label}: already present, skip")
-        return text
-
     # 定位端口覆盖块
     start = text.find(port + " {")
     if start < 0:
         raise SystemExit(f"ERROR: {path} missing node {port}")
-    # wifi@0,0 节点（R10 带 wifi5g:/wifi2g: label；H10-CU 裸节点）
+    # wifi@0,0 节点（上游两套源码均带 wifi5g:/wifi2g: label）
     w = text.find("wifi@0,0 {", start)
     if w < 0:
         raise SystemExit(f"ERROR: {path} {port} missing wifi@0,0")
@@ -62,6 +60,30 @@ def insert_into_port(text: str, port: str, label: str, trigger: str, path: str) 
     end = text.find("\n\t};", w)
     if end < 0:
         raise SystemExit(f"ERROR: {path} {port} wifi node closing brace not found")
+
+    block = text[w:end]
+    trigger_line = f'linux,default-trigger = "{trigger}";'
+
+    if label in block:
+        # 上游已自带该 LED 节点（新版 H10-CU）但可能没有 default-trigger。
+        # 只补 trigger 行，不整块重复插入，也不再误报失败。
+        if trigger_line in block:
+            print(f"  {label}: present with trigger, skip")
+            return text
+        lbl = block.find(f'label = "{label}"')
+        if lbl < 0:
+            raise SystemExit(f"ERROR: {path} {label} not found inside {port}")
+        bol = block.rfind("\n", 0, lbl) + 1
+        indent = block[bol:lbl]
+        eol = block.find("\n", lbl)
+        if eol < 0:
+            raise SystemExit(f"ERROR: {path} cannot locate end of {label} line")
+        ins_at = w + eol + 1
+        text = text[:ins_at] + f"{indent}{trigger_line}\n" + text[ins_at:]
+        print(f"  {label}: added default-trigger {trigger} to upstream node")
+        return text
+
+    # 上游 DTS 尚无该 LED 节点：整块插入
     ins = LEDS_TMPL.format(label=label, trigger=trigger)
     # end 指向换行符，插在 "\n\t};" 之前，保持缩进
     return text[:end] + "\n" + ins.rstrip("\n") + text[end:]
@@ -77,13 +99,15 @@ def main() -> None:
         raise SystemExit(f"ERROR: DTS not found: {dts}")
 
     orig = dts.read_text(encoding="utf-8")
+    had_nodes = all(label in orig for _, label, _ in PORTS)
     text = orig
     for port, label, trigger in PORTS:
         text = insert_into_port(text, port, label, trigger, str(dts))
 
     if text != orig:
         dts.write_text(text, encoding="utf-8", newline="\n")
-        print(f"  patched {rel}: added LED_WLAN_5G + LED_WLAN_2G (GPIO8, active-low)")
+        mode = "completed upstream LED nodes (trigger)" if had_nodes else "added LED_WLAN_5G/2G nodes"
+        print(f"  patched {rel}: {mode} (GPIO8, active-low)")
     else:
         print(f"  {rel}: both WiFi LED nodes already present")
 
